@@ -587,7 +587,12 @@ strong{font-weight:600;color:var(--text)}
 .hero{
   padding-block:clamp(7rem,15vw,11.5rem) clamp(3.5rem,7vw,6rem);
   position:relative;
+  /* clip, not hidden: overflow:hidden makes .hero a scroll container, so the
+     Safari view() reveal timelines of hero blocks that start below the fold
+     would track the hero box instead of the page and sit at a fixed opacity.
+     overflow:hidden stays first as a fallback for older browsers. */
   overflow:hidden;
+  overflow:clip;
 }
 .hero__grid{
   position:relative;
