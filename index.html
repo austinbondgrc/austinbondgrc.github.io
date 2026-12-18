@@ -1324,19 +1324,27 @@ a.cert--done:hover::before,a.cert--done:focus-visible::before{background:var(--o
    Everything below is gated behind html.js so a JS failure leaves the page
    fully visible. Under prefers-reduced-motion, final states render instantly.
    ========================================================================== */
-/* Safari notes. WebKit does not reliably interpolate a transform to or from
-   `none` on the compositor, and it only runs the fade/slide off the main
-   thread during a scroll if the element already owns a layer. So the hidden
-   and revealed transforms are both concrete values, and will-change keeps the
-   block layer-backed before the observer flips the class. */
+/* Safari notes. WebKit skips a transition when the hidden and revealed styles
+   land in one recalculation, and it batches IntersectionObserver callbacks
+   during a scroll so everything can arrive at once. A keyframe animation has
+   its own start frame and needs no prior style, and initReveal() also checks
+   the viewport each scroll frame, so every block still fades in on arrival.
+   will-change keeps each block layer-backed before the reveal starts. */
+@keyframes reveal-up{
+  from{opacity:0;transform:translateY(22px)}
+  to{opacity:1;transform:translateY(0)}
+}
 html.js .reveal{
   opacity:0;
   transform:translateY(22px);
-  transition:opacity .78s var(--ease-out),transform .78s var(--ease-out);
-  transition-delay:calc(var(--i,0) * 80ms);
   will-change:opacity,transform;
 }
-html.js .reveal.is-in{opacity:1;transform:translateY(0)}
+html.js .reveal.is-in{
+  opacity:1;
+  transform:translateY(0);
+  animation:reveal-up .78s var(--ease-out) both;
+  animation-delay:calc(var(--i,0) * 80ms);
+}
 
 html.js .career__list::before{
   transform:scaleY(0);
@@ -1359,7 +1367,7 @@ html.js .iso:not(.is-in) .mbar__tick{left:0}
 @media (prefers-reduced-motion: reduce){
   html{scroll-behavior:auto}
   html.js .reveal,
-  html.js .reveal.is-in{opacity:1;transform:none;transition:none;will-change:auto}
+  html.js .reveal.is-in{opacity:1;transform:none;transition:none;animation:none;will-change:auto}
   html.js .career__list::before,
   html.js .career__list.is-in::before{transform:none;transition:none}
   html.js .portrait img,
@@ -1457,7 +1465,7 @@ html.js .iso:not(.is-in) .mbar__tick{left:0}
   }
   .nav,.mnav,.progress,.skip{display:none !important}
   body{background:#fff;color:#000}
-  html.js .reveal{opacity:1;transform:none;will-change:auto}
+  html.js .reveal,html.js .reveal.is-in{opacity:1;transform:none;will-change:auto;animation:none}
   html.js .career__list::before,
   html.js .portrait img{transform:none}
 
@@ -3139,25 +3147,58 @@ function initReveal(){
     targets.forEach(function(el){ el.classList.add('is-in'); });
     return;
   }
-  /* Flush the hidden state before the class flips. If WebKit folds both style
-     changes into one recalc it has no start value to interpolate and the text
-     snaps in instead of fading up. */
-  function markIn(el){
-    void el.offsetWidth;
+  var pending = targets.slice();
+
+  function reveal(el){
+    if (el.classList.contains('is-in')) return;
+    revealFired++;
     el.classList.add('is-in');
+    if (el.closest('#expertise')) renderRadar(true);
+    if (revealObserver) revealObserver.unobserve(el);
+    var idx = pending.indexOf(el);
+    if (idx !== -1) pending.splice(idx, 1);
   }
+
+  /* A pixel rootMargin: Safari mishandles negative percentages in
+     IntersectionObserver options. */
+  var margin = Math.round((window.innerHeight || 800) * 0.08);
   revealObserver = new IntersectionObserver(function(entries){
     entries.forEach(function(entry){
-      if (!entry.isIntersecting) return;
-      var el = entry.target;
-      revealFired++;
-      markIn(el);
-      if (el.closest('#expertise')) renderRadar(true);
-      revealObserver.unobserve(el);
+      if (entry.isIntersecting) reveal(entry.target);
     });
-  }, { threshold: .12, rootMargin: '0px 0px -8% 0px' });
+  }, { threshold: .12, rootMargin: '0px 0px -' + margin + 'px 0px' });
 
   targets.forEach(function(el){ revealObserver.observe(el); });
+
+  /* WebKit can hold IntersectionObserver callbacks until a scroll settles, so
+     a fast scroll would reveal everything in one batch at the end. Checking
+     the pending list each scroll frame gives every element its own trigger on
+     the frame it crosses the same threshold, in every browser. */
+  var queued = false;
+  function checkViewport(){
+    queued = false;
+    if (!pending.length) return;
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    var cutoff = vh * 0.92;
+    for (var i = pending.length - 1; i >= 0; i--){
+      var el = pending[i];
+      var r = el.getBoundingClientRect();
+      var visible = Math.min(r.bottom, cutoff) - Math.max(r.top, 0);
+      if (r.bottom > 0 && r.top < cutoff && visible >= r.height * 0.12) reveal(el);
+    }
+    if (!pending.length) {
+      window.removeEventListener('scroll', queueCheck);
+      window.removeEventListener('resize', queueCheck);
+    }
+  }
+  function queueCheck(){
+    if (queued) return;
+    queued = true;
+    window.requestAnimationFrame(checkViewport);
+  }
+  window.addEventListener('scroll', queueCheck, { passive: true });
+  window.addEventListener('resize', queueCheck, { passive: true });
+  window.requestAnimationFrame(checkViewport);
 
   /* Safety net. If the observer never fired at all, it is broken and we reveal
      everything. If it did fire, we only catch elements already on screen, so
@@ -3166,9 +3207,9 @@ function initReveal(){
     var vh = window.innerHeight || document.documentElement.clientHeight;
     targets.forEach(function(el){
       if (el.classList.contains('is-in')) return;
-      if (revealFired === 0) { el.classList.add('is-in'); return; }
+      if (revealFired === 0) { reveal(el); return; }
       var r = el.getBoundingClientRect();
-      if (r.top < vh && r.bottom > 0) markIn(el);
+      if (r.top < vh && r.bottom > 0) reveal(el);
     });
   }, 2600);
 }
