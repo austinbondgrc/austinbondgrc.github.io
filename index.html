@@ -122,7 +122,13 @@
 <link rel="preload" href="fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 
-<script>document.documentElement.classList.add('js');</script>
+<script>
+document.documentElement.classList.add('js');
+/* Safari 26+ can drive the reveal from scroll position itself; see MOTION. */
+if (/^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent)) {
+  document.documentElement.classList.add('is-safari');
+}
+</script>
 
 <style>
 /* ==========================================================================
@@ -1324,12 +1330,13 @@ a.cert--done:hover::before,a.cert--done:focus-visible::before{background:var(--o
    Everything below is gated behind html.js so a JS failure leaves the page
    fully visible. Under prefers-reduced-motion, final states render instantly.
    ========================================================================== */
-/* Safari notes. WebKit skips a transition when the hidden and revealed styles
-   land in one recalculation, and it batches IntersectionObserver callbacks
-   during a scroll so everything can arrive at once. A keyframe animation has
-   its own start frame and needs no prior style, and initReveal() also checks
-   the viewport each scroll frame, so every block still fades in on arrival.
-   will-change keeps each block layer-backed before the reveal starts. */
+/* Safari notes. Safari on iOS defers IntersectionObserver, scroll callbacks
+   and rAF until momentum scrolling ends, so a JavaScript-triggered reveal
+   cannot follow the scroll there. In Safari, every block that starts off
+   screen (initReveal() marks it .beyond) therefore runs a CSS view() timeline
+   instead: the fade is tied to scroll position and runs during the scroll
+   itself. Keyframes also give WebKit its own start frame, and will-change
+   keeps each block layer-backed. Chrome/Firefox keep the class-driven fade. */
 @keyframes reveal-up{
   from{opacity:0;transform:translateY(22px)}
   to{opacity:1;transform:translateY(0)}
@@ -1344,6 +1351,21 @@ html.js .reveal.is-in{
   transform:translateY(0);
   animation:reveal-up .78s var(--ease-out) both;
   animation-delay:calc(var(--i,0) * 80ms);
+}
+@supports (animation-timeline: view()){
+  html.js.is-safari .reveal.beyond,
+  html.js.is-safari .reveal.beyond.is-in{
+    animation:reveal-up linear both;
+    animation-delay:0s;
+    animation-timeline:view();
+    animation-range:0px 320px;
+  }
+  /* The last contact card can only travel ~330px past the viewport bottom
+     before the page ends, so it uses a shorter range to finish at 1. */
+  html.js.is-safari .reveal.beyond.clink,
+  html.js.is-safari .reveal.beyond.clink.is-in{
+    animation-range:0px 240px;
+  }
 }
 
 html.js .career__list::before{
@@ -1367,7 +1389,9 @@ html.js .iso:not(.is-in) .mbar__tick{left:0}
 @media (prefers-reduced-motion: reduce){
   html{scroll-behavior:auto}
   html.js .reveal,
-  html.js .reveal.is-in{opacity:1;transform:none;transition:none;animation:none;will-change:auto}
+  html.js .reveal.is-in,
+  html.js.is-safari .reveal.beyond,
+  html.js.is-safari .reveal.beyond.is-in{opacity:1;transform:none;transition:none;animation:none;will-change:auto}
   html.js .career__list::before,
   html.js .career__list.is-in::before{transform:none;transition:none}
   html.js .portrait img,
@@ -1465,7 +1489,9 @@ html.js .iso:not(.is-in) .mbar__tick{left:0}
   }
   .nav,.mnav,.progress,.skip{display:none !important}
   body{background:#fff;color:#000}
-  html.js .reveal,html.js .reveal.is-in{opacity:1;transform:none;will-change:auto;animation:none}
+  html.js .reveal,html.js .reveal.is-in,
+  html.js.is-safari .reveal.beyond,
+  html.js.is-safari .reveal.beyond.is-in{opacity:1;transform:none;will-change:auto;animation:none}
   html.js .career__list::before,
   html.js .portrait img{transform:none}
 
@@ -3148,6 +3174,16 @@ function initReveal(){
     return;
   }
   var pending = targets.slice();
+
+  /* Safari drives off-screen reveals from scroll position in CSS (MOTION);
+     only targets visible at load keep the class-based fade. */
+  if (document.documentElement.classList.contains('is-safari')) {
+    var vhStart = window.innerHeight || document.documentElement.clientHeight;
+    targets.forEach(function(el){
+      var r = el.getBoundingClientRect();
+      if (r.top >= vhStart || r.bottom <= 0) el.classList.add('beyond');
+    });
+  }
 
   function reveal(el){
     if (el.classList.contains('is-in')) return;
