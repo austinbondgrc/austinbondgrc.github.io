@@ -1324,13 +1324,19 @@ a.cert--done:hover::before,a.cert--done:focus-visible::before{background:var(--o
    Everything below is gated behind html.js so a JS failure leaves the page
    fully visible. Under prefers-reduced-motion, final states render instantly.
    ========================================================================== */
+/* Safari notes. WebKit does not reliably interpolate a transform to or from
+   `none` on the compositor, and it only runs the fade/slide off the main
+   thread during a scroll if the element already owns a layer. So the hidden
+   and revealed transforms are both concrete values, and will-change keeps the
+   block layer-backed before the observer flips the class. */
 html.js .reveal{
   opacity:0;
   transform:translateY(22px);
   transition:opacity .78s var(--ease-out),transform .78s var(--ease-out);
   transition-delay:calc(var(--i,0) * 80ms);
+  will-change:opacity,transform;
 }
-html.js .reveal.is-in{opacity:1;transform:none}
+html.js .reveal.is-in{opacity:1;transform:translateY(0)}
 
 html.js .career__list::before{
   transform:scaleY(0);
@@ -1353,7 +1359,7 @@ html.js .iso:not(.is-in) .mbar__tick{left:0}
 @media (prefers-reduced-motion: reduce){
   html{scroll-behavior:auto}
   html.js .reveal,
-  html.js .reveal.is-in{opacity:1;transform:none;transition:none}
+  html.js .reveal.is-in{opacity:1;transform:none;transition:none;will-change:auto}
   html.js .career__list::before,
   html.js .career__list.is-in::before{transform:none;transition:none}
   html.js .portrait img,
@@ -1451,7 +1457,7 @@ html.js .iso:not(.is-in) .mbar__tick{left:0}
   }
   .nav,.mnav,.progress,.skip{display:none !important}
   body{background:#fff;color:#000}
-  html.js .reveal{opacity:1;transform:none}
+  html.js .reveal{opacity:1;transform:none;will-change:auto}
   html.js .career__list::before,
   html.js .portrait img{transform:none}
 
@@ -3133,12 +3139,19 @@ function initReveal(){
     targets.forEach(function(el){ el.classList.add('is-in'); });
     return;
   }
+  /* Flush the hidden state before the class flips. If WebKit folds both style
+     changes into one recalc it has no start value to interpolate and the text
+     snaps in instead of fading up. */
+  function markIn(el){
+    void el.offsetWidth;
+    el.classList.add('is-in');
+  }
   revealObserver = new IntersectionObserver(function(entries){
     entries.forEach(function(entry){
       if (!entry.isIntersecting) return;
       var el = entry.target;
       revealFired++;
-      el.classList.add('is-in');
+      markIn(el);
       if (el.closest('#expertise')) renderRadar(true);
       revealObserver.unobserve(el);
     });
@@ -3155,7 +3168,7 @@ function initReveal(){
       if (el.classList.contains('is-in')) return;
       if (revealFired === 0) { el.classList.add('is-in'); return; }
       var r = el.getBoundingClientRect();
-      if (r.top < vh && r.bottom > 0) el.classList.add('is-in');
+      if (r.top < vh && r.bottom > 0) markIn(el);
     });
   }, 2600);
 }
